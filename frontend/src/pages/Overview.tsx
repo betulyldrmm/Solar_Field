@@ -4,6 +4,7 @@ import {
   AreaChart,
   CartesianGrid,
   Legend,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -12,7 +13,6 @@ import {
 import {
   api,
   type DataSource,
-  type DeviceStatus,
   type RangeOverviewResponse,
   type SystemConfigOut,
 } from "../api";
@@ -63,11 +63,9 @@ export default function Overview({
   const [rangeClickStage, setRangeClickStage] = useState<"start" | "end">("start");
 
   const [data, setData] = useState<RangeOverviewResponse | null>(null);
-  const [status, setStatus] = useState<DeviceStatus | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [err, setErr] = useState<string | null>(null);
 
-  // Seçilen mod ve tarihe göre [start, end] aralığını hesapla
   const { startDate, endDate, periodTitle, bucket } = useMemo(() => {
     if (mode === "day") {
       const s = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate(), 0, 0, 0);
@@ -126,12 +124,13 @@ export default function Overview({
     setLoading(true);
     setErr(null);
     try {
-      const [ov, st] = await Promise.all([
-        api.rangeOverview(startDate.toISOString(), endDate.toISOString(), bucket, source),
-        api.deviceStatus(source),
-      ]);
+      const ov = await api.rangeOverview(
+        startDate.toISOString(),
+        endDate.toISOString(),
+        bucket,
+        source,
+      );
       setData(ov);
-      setStatus(st);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -160,12 +159,11 @@ export default function Overview({
     });
   }
 
-  // Görsel mini takvim hücreleri
   const calendarCells = useMemo(() => {
     const y = calMonth.getFullYear();
     const m = calMonth.getMonth();
     const first = new Date(y, m, 1);
-    const startOffset = (first.getDay() + 6) % 7; // Pazartesi = 0
+    const startOffset = (first.getDay() + 6) % 7;
     const daysInMonth = new Date(y, m + 1, 0).getDate();
     const cells: { date: Date | null; ymd: string }[] = [];
     for (let i = 0; i < startOffset; i++) cells.push({ date: null, ymd: `pad_${i}` });
@@ -184,11 +182,8 @@ export default function Overview({
         if (ymd > customEnd) setCustomEnd(ymd);
         setRangeClickStage("end");
       } else {
-        if (ymd < customStart) {
-          setCustomStart(ymd);
-        } else {
-          setCustomEnd(ymd);
-        }
+        if (ymd < customStart) setCustomStart(ymd);
+        else setCustomEnd(ymd);
         setRangeClickStage("start");
       }
     } else {
@@ -201,7 +196,6 @@ export default function Overview({
   const endYmd = toLocalDateStr(endDate);
   const points = data?.points ?? [];
   const sum = data?.summary;
-  const soc = status?.battery.soc_pct_estimated ?? null;
 
   return (
     <div className="stack">
@@ -355,15 +349,16 @@ export default function Overview({
 
       {err && <div className="alert alert-bad">⚠️ {err}</div>}
 
-      {/* ---- 2. SADE ÖZET KUTULARI (TEK BAKIŞTA ANLAŞILIR) ---- */}
+      {/* ---- 2. DEVRE ŞEMASINDAKİ 4 GERÇEK ÖLÇÜM KUTUSU ---- */}
       <div className="summary-grid">
         <div className="big-stat">
-          <div className="big-stat-title">⚡ En Yüksek Elektrik Gücü</div>
+          <div className="big-stat-title">⚡ Alınan Elektrik Gücü</div>
           <div className="big-stat-value" style={{ color: "var(--sun-dark)" }}>
             {num(sum?.peak_power_w, 0, "W")}
           </div>
           <div className="big-stat-sub">
-            Gündüz ortalaması: <b>{num(sum?.avg_daylight_power_w, 0, "W")}</b>
+            Ort: <b>{num(sum?.avg_daylight_power_w, 0, "W")}</b> · Ref panel:{" "}
+            <b>{num(sum?.avg_voltage_v, 1, "V")}</b> / <b>{num(sum?.avg_current_ma, 0, "mA")}</b>
           </div>
         </div>
 
@@ -374,29 +369,29 @@ export default function Overview({
           </div>
           <div className="big-stat-sub">
             {config
-              ? `${config.panel_count} adet × ${config.panel_power_w} W panel için`
+              ? `${config.panel_count} × ${config.panel_power_w} W sistem karşılığı`
               : "Seçilen tarih aralığı toplamı"}
           </div>
         </div>
 
         <div className="big-stat">
-          <div className="big-stat-title">🌡️ Panel Sıcaklığı</div>
+          <div className="big-stat-title">🌡️ Panel Sıcaklığı (DS18B20 #1)</div>
           <div className="big-stat-value" style={{ color: "var(--hot)" }}>
             {num(sum?.avg_panel_temperature_c, 1, "°C")}
           </div>
           <div className="big-stat-sub">
-            En yüksek: <b>{num(sum?.peak_panel_temperature_c, 1, "°C")}</b> · Hava:{" "}
-            <b>{num(sum?.avg_ambient_temperature_c, 1, "°C")}</b>
+            En yüksek: <b>{num(sum?.peak_panel_temperature_c, 1, "°C")}</b>
           </div>
         </div>
 
         <div className="big-stat">
-          <div className="big-stat-title">🔌 İstasyon Pil Durumu</div>
-          <div className="big-stat-value">
-            {soc === null ? "—" : `%${Math.round(soc)}`}
+          <div className="big-stat-title">🌀 Kasa Sıcaklığı & Fanlar (D5)</div>
+          <div className="big-stat-value" style={{ color: "var(--sky)" }}>
+            {num(sum?.avg_case_temperature_c, 1, "°C")}
           </div>
           <div className="big-stat-sub">
-            {num(status?.battery.voltage_v, 2, "V")} · {data?.sample_count ?? 0} ölçüm kaydı okundu
+            Tepe: <b>{num(sum?.peak_case_temperature_c, 1, "°C")}</b> · İki 12V Fan:{" "}
+            <b>{sum?.last_fan_state ? "Açık" : "Kapalı"}</b>
           </div>
         </div>
       </div>
@@ -408,10 +403,10 @@ export default function Overview({
             <h2>Alınan Elektrik Gücü (Watt) — {periodTitle}</h2>
             <p className="card-sub">
               {data?.bucket === "hour"
-                ? "Sabah gün doğumundan öğle zirvesine ve akşam gün batımına saatlik üretim eğrisi"
+                ? "Sabah gün doğumundan öğle zirvesine ve akşam gün batımına saatlik üretim parabolü"
                 : data?.bucket === "month"
-                  ? "Aylara göre mevsimsel ortalama gündüz elektrik gücü eğrisi"
-                  : "Seçilen günlerde alınan ortalama elektrik gücü eğrisi"}
+                  ? "12 aylık mevsimsel ortalama elektrik gücü eğrisi"
+                  : "Seçilen tarihlerde alınan ortalama elektrik gücü eğrisi"}
             </p>
           </div>
         </div>
@@ -436,7 +431,7 @@ export default function Overview({
               <YAxis
                 stroke="var(--muted-ink)"
                 fontSize={12}
-                width={58}
+                width={62}
                 tickFormatter={(v: number) => `${Math.round(v)} W`}
               />
               <Tooltip
@@ -462,13 +457,13 @@ export default function Overview({
         )}
       </section>
 
-      {/* ---- 4. GRAFİK 2: PANEL VE HAVA SICAKLIĞI (°C — PÜRÜZSÜZ EĞRİ) ---- */}
+      {/* ---- 4. GRAFİK 2: PANEL VE KASA SICAKLIĞI (°C — DS18B20 × 2 + FAN EŞİĞİ) ---- */}
       <section className="card">
         <div className="card-head">
           <div>
-            <h2>Panel Sıcaklığı (°C) — {periodTitle}</h2>
+            <h2>Panel ve Kasa Sıcaklığı (°C) — {periodTitle}</h2>
             <p className="card-sub">
-              Güneş altında panelin ve dış ortam havasının sıcaklık değişimi
+              D2 pinindeki iki DS18B20 sensörü: Panel sıcaklığı ve kasa içi sıcaklık (kasa {config?.fan_on_c ?? 40} °C üstüne çıkınca L298N iki fanı açar)
             </p>
           </div>
         </div>
@@ -483,7 +478,7 @@ export default function Overview({
                   <stop offset="5%" stopColor="#ef4444" stopOpacity={0.28} />
                   <stop offset="95%" stopColor="#ef4444" stopOpacity={0.0} />
                 </linearGradient>
-                <linearGradient id="tempAmbGrad" x1="0" y1="0" x2="0" y2="1">
+                <linearGradient id="tempCaseGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.2} />
                   <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0.0} />
                 </linearGradient>
@@ -505,6 +500,18 @@ export default function Overview({
                 }}
               />
               <Legend />
+              {config && (
+                <ReferenceLine
+                  y={config.fan_on_c}
+                  stroke="#ef4444"
+                  strokeDasharray="4 4"
+                  label={{
+                    value: `Fan Açılma (${config.fan_on_c}°C)`,
+                    fill: "#ef4444",
+                    fontSize: 11,
+                  }}
+                />
+              )}
               <Area
                 type="monotone"
                 dataKey="panel_temperature_c"
@@ -517,11 +524,11 @@ export default function Overview({
               />
               <Area
                 type="monotone"
-                dataKey="ambient_temperature_c"
-                name="Hava Sıcaklığı (°C)"
+                dataKey="case_temperature_c"
+                name="Kasa Sıcaklığı (°C)"
                 stroke="#0ea5e9"
-                strokeWidth={2.2}
-                fill="url(#tempAmbGrad)"
+                strokeWidth={2.4}
+                fill="url(#tempCaseGrad)"
                 dot={false}
                 connectNulls
               />
@@ -535,8 +542,8 @@ export default function Overview({
         <section className="card">
           <div className="card-head">
             <div>
-              <h2>Seçilen Dönem Özeti</h2>
-              <p className="card-sub">Her zaman dilimi için ortalama güç, tepe güç, üretilen enerji ve sıcaklık</p>
+              <h2>Seçilen Dönem Tablosu</h2>
+              <p className="card-sub">INA226 (100 Ω yük) referans ölçümü, sistem Watt gücü ve iki DS18B20 sıcaklığı</p>
             </div>
           </div>
           <div className="table-wrap">
@@ -544,11 +551,11 @@ export default function Overview({
               <thead>
                 <tr>
                   <th>Zaman</th>
-                  <th>Ortalama Güç</th>
-                  <th>En Yüksek Güç</th>
+                  <th>Sistem Gücü</th>
                   <th>Üretilen Elektrik</th>
+                  <th>Ref. Voltaj / Akım</th>
                   <th>Panel Sıcaklığı</th>
-                  <th>Hava Sıcaklığı</th>
+                  <th>Kasa Sıcaklığı</th>
                 </tr>
               </thead>
               <tbody>
@@ -558,10 +565,12 @@ export default function Overview({
                     <tr key={p.key}>
                       <td><b>{p.label}</b></td>
                       <td>{num(p.power_w, 0, "W")}</td>
-                      <td>{num(p.peak_power_w, 0, "W")}</td>
                       <td>{num(p.energy_kwh, 2, "kWh")}</td>
+                      <td>
+                        {p.voltage_v !== null ? `${num(p.voltage_v, 1, "V")} · ${num(p.current_ma, 0, "mA")}` : "—"}
+                      </td>
                       <td>{num(p.panel_temperature_c, 1, "°C")}</td>
-                      <td>{num(p.ambient_temperature_c, 1, "°C")}</td>
+                      <td>{num(p.case_temperature_c, 1, "°C")}</td>
                     </tr>
                   ))}
               </tbody>

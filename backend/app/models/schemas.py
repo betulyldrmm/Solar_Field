@@ -78,13 +78,16 @@ class SystemConfig(BaseModel):
         False, description="False -> factor is the nameplate assumption, not a calibration"
     )
     ref_isc_temp_coeff_per_c: float = Field(0.0005, ge=0, le=0.002)
-    # Acquisition / thermal
+    # Acquisition / thermal (D5 -> L298N dual 12V fans, D2 -> 2x DS18B20)
     measurement_interval_s: int = Field(
         300, ge=1, le=3600,
         description="Seconds between STORED measurements (STM32 averages its fast samples over this window)",
     )
-    fan_on_c: float = Field(40.0, ge=25, le=70)
-    fan_off_c: float = Field(35.0, ge=20, le=68)
+    fan_on_c: float = Field(40.0, ge=15, le=70)
+    fan_off_c: float = Field(35.0, ge=10, le=68)
+    ds18b20_swap: bool = Field(
+        False, description="Swap DS18B20 index 0 and 1 if panel and case probes are reversed"
+    )
     # Night shutdown (see app/services/power_schedule.py)
     night_shutdown_enabled: bool = True
     shutdown_after_sunset_min: int = Field(30, ge=0, le=180)

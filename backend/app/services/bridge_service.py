@@ -116,6 +116,7 @@ class HardwareBridgeAdapter:
                 "measurement_interval_s": cfg.measurement_interval_s,
                 "fan_on_c": cfg.fan_on_c,
                 "fan_off_c": cfg.fan_off_c,
+                "ds18b20_swap": cfg.ds18b20_swap,
                 "night_shutdown_enabled": cfg.night_shutdown_enabled,
             },
             separators=(",", ":"),

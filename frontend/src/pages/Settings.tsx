@@ -55,9 +55,8 @@ export default function Settings({
   const set = <K extends keyof SystemConfig>(k: K, v: SystemConfig[K]) =>
     setDraft((d) => (d ? { ...d, [k]: v } : d));
 
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    if (!draft) return;
+  async function savePatch(nextDraft: SystemConfig, note: string) {
+    setDraft(nextDraft);
     setBusy(true);
     setMsg(null);
     try {
@@ -66,14 +65,20 @@ export default function Settings({
       /* ignore */
     }
     try {
-      const saved = await api.saveConfig(draft, token);
+      const saved = await api.saveConfig(nextDraft, token);
       onSaved(saved);
-      setMsg({ ok: true, text: "Ayarlar kaydedildi." });
+      setMsg({ ok: true, text: note });
     } catch (err) {
       setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusy(false);
     }
+  }
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (!draft) return;
+    await savePatch(draft, "Ayarlar kaydedildi ve UNO Q istasyonuna iletildi.");
   }
 
   return (
@@ -98,11 +103,8 @@ export default function Settings({
                 <option value="0">Kapalı — Sadece açıldığında ve tarih seçildiğinde oku (Önerilen)</option>
                 <option value="60">1 dakikada bir yenile</option>
                 <option value="300">5 dakikada bir yenile</option>
-                <option value="30">30 saniyede bir yenile</option>
+                <option value="5">5 saniyede bir (Sensör / Fan testi yaparken)</option>
               </select>
-              <span className="hint">
-                İstasyon dağda 12 ay veri biriktirip Bluetooth ile okunduğu için sürekli yenilemeye gerek yoktur.
-              </span>
             </label>
 
             <label>
@@ -112,8 +114,22 @@ export default function Settings({
                 onChange={(e) => onSourceChange(e.target.value as DataSource)}
               >
                 <option value="simulation">12 Aylık Örnek Saha Verisi (Simülasyon)</option>
-                <option value="hardware">Gerçek Sensör Kayıtları (Cihaz Donanımı)</option>
+                <option value="hardware">Gerçek Sensör Kayıtları (INA226 + 2× DS18B20)</option>
               </select>
+            </label>
+
+            <label>
+              D2 Pinindeki İki DS18B20 Sensör Sırası
+              <select
+                value={draft.ds18b20_swap ? "1" : "0"}
+                onChange={(e) => set("ds18b20_swap", e.target.value === "1")}
+              >
+                <option value="0">Normal (Sensör 0 = Panel, Sensör 1 = Kasa)</option>
+                <option value="1">Ters Çevir (Sensör 1 = Panel, Sensör 0 = Kasa)</option>
+              </select>
+              <span className="hint">
+                İlk kurulumda sensörlerden birini elinizle ısıtın; panel yerine kasa artıyorsa buradan tek tıkla çevirin.
+              </span>
             </label>
 
             <label>
@@ -129,12 +145,12 @@ export default function Settings({
           </div>
         </section>
 
-        {/* ---- Güneş Paneli ve İstasyon Ayarları ---- */}
+        {/* ---- Devre ve İstasyon Ayarları ---- */}
         <section className="card">
           <div className="card-head">
             <div>
-              <h2>Güneş Paneli ve İstasyon Ayarları</h2>
-              <p className="card-sub">Hesaplanan Watt gücü ve cihazın saha kayıt sıklığı</p>
+              <h2>İstasyon, Panel ve L298N Fan Ayarları</h2>
+              <p className="card-sub">D5 pinindeki çift 12V fan eşikleri ve saha kayıt sıklığı</p>
             </div>
           </div>
 
@@ -149,61 +165,132 @@ export default function Settings({
                 <option value="900">15 dakikada bir</option>
                 <option value="1800">30 dakikada bir</option>
                 <option value="3600">1 saatte bir</option>
-                <option value="60">1 dakikada bir (Kısa süreli test)</option>
+                <option value="5">5 saniyede bir (Masaüstü bağlantı testi)</option>
               </select>
             </label>
 
             <label>
-              Tek Panelin Gücü (Watt)
-              <input
-                type="number"
-                step="5"
-                value={draft.panel_power_w}
-                onChange={(e) => set("panel_power_w", Number(e.target.value))}
-              />
+              L298N Çift Fan Açılma / Kapanma Sıcaklığı (°C — Kasa DS18B20)
+              <div className="row-gap">
+                <input
+                  type="number"
+                  step="0.5"
+                  value={draft.fan_on_c}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setDraft((d) =>
+                      d ? { ...d, fan_on_c: v, fan_off_c: Math.min(d.fan_off_c, v - 3) } : d,
+                    );
+                  }}
+                  style={{ width: 110 }}
+                />
+                <span>°C açılır /</span>
+                <input
+                  type="number"
+                  step="0.5"
+                  value={draft.fan_off_c}
+                  onChange={(e) => set("fan_off_c", Number(e.target.value))}
+                  style={{ width: 110 }}
+                />
+                <span>°C kapanır</span>
+              </div>
+              <div className="row-gap" style={{ marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() =>
+                    void savePatch(
+                      { ...draft, fan_on_c: 20, fan_off_c: 16 },
+                      "Fan testi aktif: Kasa > 20 °C olduğunda D5 (iki fan) hemen çalışır.",
+                    )
+                  }
+                >
+                  🌀 Fanları Denemek İçin 20 °C Yap
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() =>
+                    void savePatch(
+                      { ...draft, fan_on_c: 40, fan_off_c: 35 },
+                      "Normal saha fan ayarlarına dönüldü (40 °C aç / 35 °C kapat).",
+                    )
+                  }
+                >
+                  40 °C Normal Ayara Dön
+                </button>
+              </div>
             </label>
 
             <label>
-              Panel Sayısı (Adet)
-              <input
-                type="number"
-                step="1"
-                value={draft.panel_count}
-                onChange={(e) => set("panel_count", Number(e.target.value))}
-              />
-              <span className="hint">
-                Toplam sistem gücü: <b>{((draft.panel_power_w * draft.panel_count) / 1000).toFixed(2)} kW</b>
-              </span>
-            </label>
-
-            <label>
-              Soğutma Fanı Açılma Sıcaklığı (°C)
-              <input
-                type="number"
-                step="1"
-                value={draft.fan_on_c}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setDraft((d) =>
-                    d ? { ...d, fan_on_c: v, fan_off_c: Math.min(d.fan_off_c, v - 3) } : d,
-                  );
-                }}
-              />
-            </label>
-
-            <label>
-              Gece Otomatik Uyku Modu
-              <select
-                value={draft.night_shutdown_enabled ? "1" : "0"}
-                onChange={(e) => set("night_shutdown_enabled", e.target.value === "1")}
-              >
-                <option value="1">Açık (Gece pil tasarrufu için uyur)</option>
-                <option value="0">Kapalı (24 saat açık kalır)</option>
-              </select>
+              Planlanan Tek Panel Gücü (Watt) ve Panel Sayısı
+              <div className="row-gap">
+                <input
+                  type="number"
+                  step="5"
+                  value={draft.panel_power_w}
+                  onChange={(e) => set("panel_power_w", Number(e.target.value))}
+                  style={{ width: 120 }}
+                />
+                <span>Watt ×</span>
+                <input
+                  type="number"
+                  step="1"
+                  value={draft.panel_count}
+                  onChange={(e) => set("panel_count", Number(e.target.value))}
+                  style={{ width: 100 }}
+                />
+                <span>Adet = <b>{((draft.panel_power_w * draft.panel_count) / 1000).toFixed(2)} kW</b></span>
+              </div>
             </label>
           </div>
         </section>
       </div>
+
+      {/* ---- Bağlantı Şeması Hatırlatma Kartı ---- */}
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <h2>Donanım Pin Bağlantı Özeti (UNO Q · 3,3 V Lojik)</h2>
+            <p className="card-sub">Tüm GND uçları (Akü −, Kontrolcü LOAD−, UNO Q GND, L298N GND, INA226 GND, 100 Ω direnç) ortaktır</p>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Modül / Parça</th>
+                <th>UNO Q Bağlantısı</th>
+                <th>Önemli Not</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><b>PWM Şarj Kontrolcüsü</b></td>
+                <td><code>LOAD+</code> → UNO Q <code>VIN</code> & L298N <code>+12V</code></td>
+                <td>Önce 12V 7Ah akü, sonra 20W ana panel, en son yük bağlanır</td>
+              </tr>
+              <tr>
+                <td><b>INA226 + Referans Panel (12V 150mA)</b></td>
+                <td><code>SDA / SCL</code> → UNO Q <code>SDA / SCL</code>, <code>VCC</code> → <code>3V3</code></td>
+                <td><code>IN+</code> panel +, <code>IN−</code> → <code>100 Ω 3 W</code> → GND, <code>VBS ↔ IN−</code> jumper</td>
+              </tr>
+              <tr>
+                <td><b>DS18B20 × 2 (Panel & Kasa)</b></td>
+                <td>Sarı <code>DATA</code> → UNO Q <code>D2</code>, Kırmızı → <code>3V3</code></td>
+                <td><code>D2</code> ile <code>3V3</code> arasına tek bir <code>4,7 kΩ</code> direnç</td>
+              </tr>
+              <tr>
+                <td><b>L298N → İki 12V Fan</b></td>
+                <td>UNO Q <code>D5</code> → <code>IN1 + IN3</code> birlikte</td>
+                <td><code>IN2, IN4</code> → GND, <code>ENA/ENB</code> jumper takılı, <code>5V</code> klemensi boş kalır</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <section className="card">
         <div className="row-gap" style={{ justifyContent: "space-between" }}>

@@ -91,9 +91,13 @@ export interface RangePoint {
   label: string;
   power_w: number | null;
   peak_power_w: number | null;
+  ref_power_mw: number | null;
+  voltage_v: number | null;
+  current_ma: number | null;
   energy_kwh: number;
   panel_temperature_c: number | null;
-  ambient_temperature_c: number | null;
+  case_temperature_c: number | null;
+  fan_active: boolean;
 }
 
 export interface RangeOverviewResponse {
@@ -105,11 +109,19 @@ export interface RangeOverviewResponse {
   installed_watts: number;
   summary: {
     total_energy_kwh: number;
+    total_ref_wh: number;
     avg_daylight_power_w: number | null;
     peak_power_w: number | null;
+    avg_ref_power_mw: number | null;
+    peak_ref_power_mw: number | null;
+    avg_voltage_v: number | null;
+    avg_current_ma: number | null;
     avg_panel_temperature_c: number | null;
     peak_panel_temperature_c: number | null;
-    avg_ambient_temperature_c: number | null;
+    avg_case_temperature_c: number | null;
+    peak_case_temperature_c: number | null;
+    last_fan_state: boolean | null;
+    fan_triggered_in_range: boolean;
   };
   points: RangePoint[];
 }
@@ -181,6 +193,7 @@ export interface SystemConfig {
   measurement_interval_s: number;
   fan_on_c: number;
   fan_off_c: number;
+  ds18b20_swap?: boolean;
   night_shutdown_enabled: boolean;
   shutdown_after_sunset_min: number;
   wake_before_sunrise_min: number;

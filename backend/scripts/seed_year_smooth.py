@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Seed 12 months of smooth, realistic solar field data into SQLite (`simulation`).
-
-Generates 365 days ending today at 30-minute resolution during daylight hours
-(~8,800 rows) with clean parabolic daily sun arcs and seasonal annual variation,
-so Günlük / Haftalık / Aylık / Yıllık calendar views work out of the box.
+"""Seed 12 months of smooth parabolic solar data matching the exact wiring schematic:
+- 12V 150mA Reference Panel + 100 Ohm 3W Load Resistor -> INA226 (0x40):
+  V = I * 100 Ohm (0..12.5 V), I = 0..125 mA, P = 0..1560 mW
+- 2x DS18B20 on D2: Panel Temperature & Case Temperature (warming from solar + 100 Ohm 3W load)
+- L298N Dual 12V Fan on D5: turns ON above 40 °C case temp, OFF below 35 °C.
 """
 
 from __future__ import annotations
@@ -35,7 +35,8 @@ def seed_smooth_year(settings: Settings, days: int = 365, step_min: int = 30) ->
 
     lat, lon = settings.latitude_deg, settings.longitude_deg
     seq = 0
-    boot_id = "yearsim1"
+    boot_id = "yearsim2"
+    fan_open = False
     rows_to_insert = []
 
     t = start
@@ -44,7 +45,6 @@ def seed_smooth_year(settings: Settings, days: int = 365, step_min: int = 30) ->
         if elev > -2.0:
             seq += 1
             doy = t.timetuple().tm_yday
-            # Gentle multi-day weather envelope (0.72..0.98) — smooth, never spiky!
             weather = 0.86 + 0.11 * math.sin(2 * math.pi * doy / 9.5) * math.cos(2 * math.pi * doy / 23.0)
             if elev > 0:
                 s = math.sin(math.radians(elev))
@@ -53,18 +53,20 @@ def seed_smooth_year(settings: Settings, days: int = 365, step_min: int = 30) ->
                 ghi = 0.0
 
             local_hour = (t.hour + t.minute / 60.0 + lon / 15.0) % 24.0
-            seasonal_mean = 14.5 - 10.5 * math.cos(2 * math.pi * (doy - 20) / 365.0)
-            # Smooth daily ambient parabola peaking ~14:30 local time
+            seasonal_mean = 15.0 - 10.5 * math.cos(2 * math.pi * (doy - 20) / 365.0)
             t_amb = seasonal_mean - 4.5 * math.cos(2 * math.pi * (local_hour - 2.5) / 24.0)
-            t_panel = t_amb + (ghi / 800.0) * 23.0
-            t_case = t_amb + 3.0 + (ghi / 1000.0) * 9.0
-            fan = t_case >= 40.0
 
-            isc = 0.150 * (ghi / 1000.0) * (1.0 + 0.0005 * (t_panel - 25.0))
-            v_ref = isc * 0.30
-            soc = 68.0 + 22.0 * math.sin(math.pi * max(0.0, min(1.0, (local_hour - 6.0) / 12.0)))
-            batt_v = 10.8 + (soc / 100.0) * 1.65
-            batt_i = (20.0 * (ghi / 1000.0) * 0.78 - 2.6) / 11.4
+            # 12V 150mA reference panel across 100 Ohm 3W resistor (V = I * 100, clamped by ~12.8V Voc knee)
+            i_ref = min(0.126, 0.135 * (ghi / 1000.0) * (1.0 + 0.0005 * (t_amb - 25.0)))
+            v_ref = i_ref * 100.0
+            p_ref = v_ref * i_ref  # up to ~1.58 W dissipated in the 100 Ohm 3W resistor
+
+            t_panel = t_amb + (ghi / 800.0) * 23.0
+            t_case = t_amb + 3.5 + p_ref * 6.5 - (5.5 if fan_open else 0.0)
+            if not fan_open and t_case > 40.0:
+                fan_open = True
+            elif fan_open and t_case < 35.0:
+                fan_open = False
 
             raw = {
                 "schema_version": SCHEMA_VERSION,
@@ -72,25 +74,24 @@ def seed_smooth_year(settings: Settings, days: int = 365, step_min: int = 30) ->
                 "sequence": seq,
                 "uptime_ms": seq * step_min * 60 * 1000,
                 "voltage_v": round(v_ref, 4),
-                "current_a": round(isc, 5),
-                "power_w": round(v_ref * isc, 6),
+                "current_a": round(i_ref, 5),
+                "power_w": round(p_ref, 6),
                 "panel_temperature_c": round(t_panel, 2),
-                "ambient_temperature_c": round(t_amb, 2),
                 "case_temperature_c": round(t_case, 2),
-                "battery_voltage_v": round(batt_v, 3),
-                "battery_current_a": round(batt_i, 3),
-                "fan_state": fan,
+                "fan_state": fan_open,
                 "sensor_status": "OK",
                 "sensors": {
                     "ina_ref": "OK",
-                    "ina_batt": "OK",
+                    "ina_batt": "NOT_INSTALLED",
                     "t_panel": "OK",
-                    "t_ambient": "OK",
                     "t_case": "OK",
+                    "t_ambient": "NOT_INSTALLED",
                 },
             }
             m = validate_message(raw, received_at=t, data_source="simulation").measurement
             rows_to_insert.append(m)
+        else:
+            fan_open = False
         t += step
 
     placeholders = ",".join("?" * len(MEASUREMENT_COLUMNS))
